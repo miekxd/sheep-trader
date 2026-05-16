@@ -127,8 +127,42 @@ async def _sl_monitor(
             log.exception("SL monitor error for %s, will retry", symbol)
 
 
+def _resolve_entry_type(
+    signal: Signal, side: str, mark: float, slip_pct: float = 5.0
+) -> str:
+    """
+    Return 'LIMIT', 'MARKET', or raise ValueError if signal is too stale.
+
+    A limit order is rejected by Binance when the price would execute immediately
+    (long entry above market, short entry below market). If we're within slip_pct%
+    of the signal entry we fall back to MARKET. Beyond that the setup is too stale.
+    """
+    if signal.entry_type != "limit":
+        return "MARKET"
+
+    long = side == "BUY"
+    stale = mark < signal.entry_price if long else mark > signal.entry_price
+    if not stale:
+        return "LIMIT"
+
+    drift = abs(signal.entry_price - mark) / signal.entry_price * 100
+    if drift <= slip_pct:
+        log.warning(
+            "Entry price %.6f is %.2f%% away from mark %.6f — falling back to MARKET",
+            signal.entry_price, drift, mark,
+        )
+        return "MARKET"
+
+    raise ValueError(
+        f"Signal too stale: entry {signal.entry_price} is {drift:.1f}% from "
+        f"mark {mark} (max allowed {slip_pct}%)"
+    )
+
+
 def _place_entry(client: UMFutures, signal: Signal, qty: float, side: str, pos_side: str) -> str:
-    order_type = "LIMIT" if signal.entry_type == "limit" else "MARKET"
+    mark = _get_mark_price(client, signal.asset)
+    order_type = _resolve_entry_type(signal, side, mark)
+
     params = dict(
         symbol=signal.asset,
         side=side,
@@ -177,6 +211,9 @@ async def place_signal_orders(
         entry_id = _place_entry(client, signal, qty, side, pos_side)
         log.info("Entry order placed id=%s %s %s qty=%s @ %s",
                  entry_id, signal.asset, side, qty, signal.entry_price)
+    except ValueError as e:
+        log.warning("Skipping signal for %s: %s", signal.asset, e)
+        return []
     except ClientError as e:
         log.error("Entry order failed for %s: %s", signal.asset, e)
         return []
