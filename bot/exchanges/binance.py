@@ -1,0 +1,216 @@
+"""
+Binance USDT-M futures order manager.
+
+Entry flow per signal:
+  - If tp2 exists: entry (full qty) + TP1 (50%) + TP2 (50%) + SL (client-side monitor)
+  - If tp2 is None: entry (full qty) + TP1 (100%) + SL (client-side monitor)
+
+Binance rejects all conditional order types (STOP, STOP_MARKET, etc.) on this account
+with -4120, so SL is implemented as a background asyncio task that polls the mark price
+every 30 s and fires a MARKET close if price crosses the SL level.
+"""
+import asyncio
+import logging
+import math
+from datetime import datetime, timezone
+
+from binance.um_futures import UMFutures
+from binance.error import ClientError
+from supabase import Client
+
+from bot.db import save_order
+from bot.models import Order, Signal
+
+log = logging.getLogger(__name__)
+
+
+def _step_round(value: float, step: float) -> float:
+    precision = max(0, round(-math.log10(step)))
+    return round(math.floor(value / step) * step, precision)
+
+
+_exchange_cache: dict = {}
+
+
+def _get_filters(client: UMFutures, symbol: str) -> dict:
+    if symbol in _exchange_cache:
+        return _exchange_cache[symbol]
+
+    info = client.exchange_info()
+    for sym_info in info["symbols"]:
+        if sym_info["symbol"] != symbol:
+            continue
+        filters = {f["filterType"]: f for f in sym_info["filters"]}
+        result = {
+            "qty_step": float(filters["LOT_SIZE"]["stepSize"]),
+            "price_tick": float(filters["PRICE_FILTER"]["tickSize"]),
+            "min_qty": float(filters["LOT_SIZE"]["minQty"]),
+        }
+        _exchange_cache[symbol] = result
+        return result
+
+    raise ValueError(f"Symbol {symbol} not found on Binance futures")
+
+
+def _fmt_qty(client: UMFutures, symbol: str, qty: float) -> str:
+    f = _get_filters(client, symbol)
+    rounded = _step_round(qty, f["qty_step"])
+    if rounded < f["min_qty"]:
+        raise ValueError(f"qty {rounded} below minQty {f['min_qty']} for {symbol}")
+    return f"{rounded:.8f}".rstrip("0").rstrip(".")
+
+
+def _fmt_price(client: UMFutures, symbol: str, price: float) -> str:
+    f = _get_filters(client, symbol)
+    rounded = _step_round(price, f["price_tick"])
+    return f"{rounded:.8f}".rstrip("0").rstrip(".")
+
+
+def is_hedge_mode(client: UMFutures) -> bool:
+    return client.get_position_mode().get("dualSidePosition", False)
+
+
+def _get_mark_price(client: UMFutures, symbol: str) -> float:
+    data = client.mark_price(symbol=symbol)
+    return float(data["markPrice"])
+
+
+def _get_position_qty(client: UMFutures, symbol: str, pos_side: str) -> float:
+    positions = client.get_position_risk(symbol=symbol)
+    for p in positions:
+        if pos_side == "BOTH" or p.get("positionSide") == pos_side:
+            return abs(float(p["positionAmt"]))
+    return 0.0
+
+
+def _market_close(client: UMFutures, symbol: str, close_side: str,
+                  pos_side: str, qty: float) -> None:
+    client.new_order(
+        symbol=symbol,
+        side=close_side,
+        positionSide=pos_side,
+        type="MARKET",
+        quantity=_fmt_qty(client, symbol, qty),
+        reduceOnly=(pos_side == "BOTH"),
+    )
+
+
+async def _sl_monitor(
+    client: UMFutures,
+    symbol: str,
+    direction: str,
+    sl_price: float,
+    close_side: str,
+    pos_side: str,
+    poll_interval: int = 30,
+) -> None:
+    log.info("SL monitor started %s sl=%.6f poll=%ds", symbol, sl_price, poll_interval)
+    while True:
+        await asyncio.sleep(poll_interval)
+        try:
+            mark = _get_mark_price(client, symbol)
+            triggered = mark <= sl_price if direction == "long" else mark >= sl_price
+            if not triggered:
+                continue
+
+            qty = _get_position_qty(client, symbol, pos_side)
+            if qty == 0:
+                log.info("SL monitor %s: position already closed, stopping", symbol)
+                return
+
+            log.warning("SL triggered %s mark=%.6f sl=%.6f qty=%s — closing",
+                        symbol, mark, sl_price, qty)
+            _market_close(client, symbol, close_side, pos_side, qty)
+            log.info("SL market close sent %s", symbol)
+            return
+        except Exception:
+            log.exception("SL monitor error for %s, will retry", symbol)
+
+
+def _place_entry(client: UMFutures, signal: Signal, qty: float, side: str, pos_side: str) -> str:
+    order_type = "LIMIT" if signal.entry_type == "limit" else "MARKET"
+    params = dict(
+        symbol=signal.asset,
+        side=side,
+        positionSide=pos_side,
+        type=order_type,
+        quantity=_fmt_qty(client, signal.asset, qty),
+    )
+    if order_type == "LIMIT":
+        params["timeInForce"] = "GTC"
+        params["price"] = _fmt_price(client, signal.asset, signal.entry_price)
+
+    resp = client.new_order(**params)
+    return str(resp["orderId"])
+
+
+def _place_tp(client: UMFutures, symbol: str, side: str, pos_side: str,
+              tp_price: float, qty: float) -> str:
+    resp = client.new_order(
+        symbol=symbol,
+        side=side,
+        positionSide=pos_side,
+        type="LIMIT",
+        timeInForce="GTC",
+        price=_fmt_price(client, symbol, tp_price),
+        quantity=_fmt_qty(client, symbol, qty),
+    )
+    return str(resp["orderId"])
+
+
+async def place_signal_orders(
+    client: UMFutures,
+    signal: Signal,
+    qty: float,
+    signal_id: int,
+    db: Client,
+) -> list[Order]:
+    hedge = is_hedge_mode(client)
+    side = "BUY" if signal.direction == "long" else "SELL"
+    close_side = "SELL" if side == "BUY" else "BUY"
+    pos_side = ("LONG" if signal.direction == "long" else "SHORT") if hedge else "BOTH"
+    orders: list[Order] = []
+    now = datetime.now(timezone.utc)
+    log.info("Position mode: %s", "hedge" if hedge else "one-way")
+
+    try:
+        entry_id = _place_entry(client, signal, qty, side, pos_side)
+        log.info("Entry order placed id=%s %s %s qty=%s @ %s",
+                 entry_id, signal.asset, side, qty, signal.entry_price)
+    except ClientError as e:
+        log.error("Entry order failed for %s: %s", signal.asset, e)
+        return []
+
+    tps = [signal.tp1] if signal.tp2 is None else [signal.tp1, signal.tp2]
+    step = _get_filters(client, signal.asset)["qty_step"]
+    tp_qty = qty if signal.tp2 is None else _step_round(qty / 2, step)
+
+    for tp in tps:
+        await asyncio.sleep(0.3)
+        try:
+            tp_id = _place_tp(client, signal.asset, close_side, pos_side, tp, tp_qty)
+            order = Order(
+                signal_id=signal_id,
+                bybit_order_id=tp_id,
+                symbol=signal.asset,
+                side=close_side,
+                qty=tp_qty,
+                entry_price=signal.entry_price,
+                tp_price=tp,
+                sl_price=signal.sl,
+                status="open",
+                created_at=now,
+            )
+            save_order(db, order)
+            orders.append(order)
+            log.info("TP order placed id=%s tp=%.6f qty=%s", tp_id, tp, tp_qty)
+        except ClientError as e:
+            log.error("TP order failed tp=%.6f: %s", tp, e)
+
+    asyncio.create_task(
+        _sl_monitor(client, signal.asset, signal.direction,
+                    signal.sl, close_side, pos_side)
+    )
+    log.info("SL monitor started for %s sl=%.6f", signal.asset, signal.sl)
+
+    return orders

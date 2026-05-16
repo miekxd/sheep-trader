@@ -1,0 +1,7 @@
+telethon>=1.36
+openai>=1.30
+binance-futures-connector>=4.0
+python-dotenv>=1.0
+
+# Optional: remove if using local SQLite instead of Supabase
+supabase>=2.0
