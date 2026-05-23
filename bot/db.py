@@ -171,6 +171,65 @@ def get_channel_context(db, channel_id: int) -> str:
     return ""
 
 
+def update_order_status(db, order_id: int, status: str) -> None:
+    if _is_local(db):
+        db.execute("UPDATE orders SET status = ? WHERE id = ?", (status, order_id))
+    else:
+        db.table("orders").update({"status": status}).eq("id", order_id).execute()
+
+
+def mark_orders_sl_hit(db, symbol: str) -> None:
+    if _is_local(db):
+        db.execute(
+            "UPDATE orders SET status = 'hit_sl' WHERE symbol = ? AND status = 'open'",
+            (symbol,),
+        )
+    else:
+        db.table("orders").update({"status": "hit_sl"}).eq("symbol", symbol).eq("status", "open").execute()
+    log.info("Marked open orders as hit_sl for %s", symbol)
+
+
+def get_open_orders_detail(db) -> list[dict]:
+    if _is_local(db):
+        cur = db.execute(
+            "SELECT id, symbol, bybit_order_id, tp_price, signal_id FROM orders WHERE status = 'open'"
+        )
+        return [dict(r) for r in cur.fetchall()]
+    result = db.table("orders").select(
+        "id, symbol, bybit_order_id, tp_price, signal_id"
+    ).eq("status", "open").execute()
+    return result.data
+
+
+def get_open_positions(db) -> list[dict]:
+    """Return one row per unique open symbol: {symbol, direction, sl_price, entry_price}."""
+    if _is_local(db):
+        cur = db.execute("""
+            SELECT DISTINCT o.symbol, s.direction, o.sl_price, o.entry_price
+            FROM orders o
+            JOIN signals s ON s.id = o.signal_id
+            WHERE o.status = 'open'
+        """)
+        return [dict(r) for r in cur.fetchall()]
+    result = db.table("orders").select(
+        "symbol, sl_price, entry_price, signals(direction)"
+    ).eq("status", "open").execute()
+    seen = set()
+    positions = []
+    for row in result.data:
+        sym = row["symbol"]
+        if sym in seen:
+            continue
+        seen.add(sym)
+        positions.append({
+            "symbol": sym,
+            "direction": row["signals"]["direction"],
+            "sl_price": row["sl_price"],
+            "entry_price": row["entry_price"],
+        })
+    return positions
+
+
 def append_channel_context(db, channel_id: int, line: str, max_lines: int = 30) -> None:
     line = " ".join(line.split())
     existing = get_channel_context(db, channel_id)

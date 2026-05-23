@@ -102,6 +102,7 @@ async def _sl_monitor(
     sl_price: float,
     close_side: str,
     pos_side: str,
+    db=None,
     poll_interval: int = 30,
 ) -> None:
     log.info("SL monitor started %s sl=%.6f poll=%ds", symbol, sl_price, poll_interval)
@@ -122,9 +123,43 @@ async def _sl_monitor(
                         symbol, mark, sl_price, qty)
             _market_close(client, symbol, close_side, pos_side, qty)
             log.info("SL market close sent %s", symbol)
+
+            if db is not None:
+                from bot.db import mark_orders_sl_hit
+                mark_orders_sl_hit(db, symbol)
             return
         except Exception:
             log.exception("SL monitor error for %s, will retry", symbol)
+
+
+async def _order_lifecycle_monitor(client: UMFutures, db, poll_interval: int = 60) -> None:
+    from bot.db import get_open_orders_detail, update_order_status
+    log.info("Order lifecycle monitor started (poll=%ds)", poll_interval)
+    while True:
+        await asyncio.sleep(poll_interval)
+        try:
+            open_orders = get_open_orders_detail(db)
+            for order in open_orders:
+                try:
+                    resp = client.query_order(
+                        symbol=order["symbol"],
+                        orderId=int(order["bybit_order_id"]),
+                    )
+                    binance_status = resp.get("status")
+                    if binance_status == "FILLED":
+                        update_order_status(db, order["id"], "hit_tp")
+                        log.info("TP filled: %s order=%s tp=%.6f",
+                                 order["symbol"], order["bybit_order_id"], order["tp_price"])
+                    elif binance_status in ("CANCELED", "EXPIRED"):
+                        update_order_status(db, order["id"], "cancelled")
+                        log.info("Order cancelled/expired: %s order=%s",
+                                 order["symbol"], order["bybit_order_id"])
+                except ClientError:
+                    update_order_status(db, order["id"], "cancelled")
+                    log.warning("Order %s not found on Binance — marking cancelled",
+                                order["bybit_order_id"])
+        except Exception:
+            log.exception("Order lifecycle monitor error, will retry")
 
 
 def _resolve_entry_type(
@@ -192,6 +227,32 @@ def _place_tp(client: UMFutures, symbol: str, side: str, pos_side: str,
     return str(resp["orderId"])
 
 
+async def restore_sl_monitors(client: UMFutures, db) -> None:
+    """On startup, restart SL monitors for open positions and start lifecycle monitor."""
+    from bot.db import get_open_positions
+    asyncio.create_task(_order_lifecycle_monitor(client, db))
+
+    positions = get_open_positions(db)
+    if not positions:
+        log.info("No open positions to restore SL monitors for")
+        return
+    hedge = is_hedge_mode(client)
+    for pos in positions:
+        symbol = pos["symbol"]
+        direction = pos["direction"]
+        sl_price = pos["sl_price"]
+        close_side = "SELL" if direction == "long" else "BUY"
+        pos_side = ("LONG" if direction == "long" else "SHORT") if hedge else "BOTH"
+        qty = _get_position_qty(client, symbol, pos_side)
+        if qty == 0:
+            log.info("Skipping SL restore for %s — no open position on Binance", symbol)
+            continue
+        log.info("Restoring SL monitor for %s sl=%.6f qty=%s", symbol, sl_price, qty)
+        asyncio.create_task(
+            _sl_monitor(client, symbol, direction, sl_price, close_side, pos_side, db=db)
+        )
+
+
 async def place_signal_orders(
     client: UMFutures,
     signal: Signal,
@@ -246,7 +307,7 @@ async def place_signal_orders(
 
     asyncio.create_task(
         _sl_monitor(client, signal.asset, signal.direction,
-                    signal.sl, close_side, pos_side)
+                    signal.sl, close_side, pos_side, db=db)
     )
     log.info("SL monitor started for %s sl=%.6f", signal.asset, signal.sl)
 

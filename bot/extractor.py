@@ -34,7 +34,10 @@ If no clear trading signal is present, return: {"is_signal": false}
 Rules:
 - Asset: read from chart title (e.g. PHA/TetherUS → PHAUSDT)
 - direction: long if arrow/annotation points up, short if down
-- entry_price: price of the circled/highlighted entry zone
+- entry_type and entry_price:
+    * "limit" only when there is a clearly annotated entry zone BELOW (long) or ABOVE (short) the current candle — i.e. the trader is waiting for price to come to them
+    * "market" when the current candle is already AT or WITHIN the support/resistance/trendline entry zone — i.e. the trader means buy/sell now; set entry_price to the current candle close shown in the chart header
+    * Default to "market" when in doubt — never set entry_price to a trendline value below the current candle for a long
 - tp1: the BOTTOM EDGE of the first (lower) drawn rectangle on the price axis
 - tp2: the BOTTOM EDGE of the second (upper) drawn rectangle, or null if none
 - sl: the LOWEST WICK/TAIL visible below the entry zone, not the candle body

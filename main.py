@@ -9,7 +9,7 @@ from binance.um_futures import UMFutures
 
 from bot import config
 from bot.db import init_db, is_duplicate, save_signal, get_channel_context, append_channel_context
-from bot.exchanges.binance import place_signal_orders
+from bot.exchanges.binance import place_signal_orders, restore_sl_monitors
 from bot.risk import calculate_qty, can_trade, fetch_usdt_balance, should_skip
 from bot.extractor import extract_signal
 
@@ -97,6 +97,7 @@ async def main() -> None:
     await tg.start(phone=config.TELEGRAM_PHONE)
     log.info("Telegram connected, listening on %s group(s): %s",
              len(config.TELEGRAM_GROUPS), config.TELEGRAM_GROUPS)
+    await restore_sl_monitors(binance, db)
     await tg.run_until_disconnected()
 
 
