@@ -13,6 +13,7 @@ class Signal:
     sl: float
     timeframe: str
     confidence: str      # "high" | "medium" | "low"
+    sl_confirmed: bool   # True if SL is explicitly drawn on chart, False if inferred
     notes: str
     raw_text: str
     message_id: int

@@ -10,7 +10,7 @@ from binance.um_futures import UMFutures
 from bot import config
 from bot.db import init_db, is_duplicate, save_signal, get_channel_context, append_channel_context
 from bot.exchanges.binance import place_signal_orders, restore_sl_monitors
-from bot.risk import calculate_qty, can_trade, fetch_usdt_balance, should_skip
+from bot.risk import calculate_qty, can_trade, fetch_usdt_balance, should_skip, adjust_sl
 from bot.extractor import extract_signal
 
 logging.basicConfig(
@@ -75,6 +75,7 @@ async def main() -> None:
 
         if should_skip(signal):
             return
+        adjust_sl(signal, config.MIN_SL_DISTANCE_PCT)
         if not can_trade(db, config.MAX_OPEN_SIGNALS):
             return
 

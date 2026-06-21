@@ -33,3 +33,4 @@ MODEL_NAME = os.environ.get("MODEL_NAME", "kimi-k2.5")
 # Trading
 RISK_PER_TRADE_PCT = float(os.environ.get("RISK_PER_TRADE_PCT", "1.0"))
 MAX_OPEN_SIGNALS = int(os.environ.get("MAX_OPEN_SIGNALS", "3"))
+MIN_SL_DISTANCE_PCT = float(os.environ.get("MIN_SL_DISTANCE_PCT", "5.0"))

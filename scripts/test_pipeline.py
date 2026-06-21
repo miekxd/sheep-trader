@@ -20,7 +20,7 @@ from binance.um_futures import UMFutures
 from bot import config
 from bot.db import init_db, is_duplicate, save_signal
 from bot.extractor import extract_signal
-from bot.risk import fetch_usdt_balance, calculate_qty, can_trade, should_skip
+from bot.risk import fetch_usdt_balance, calculate_qty, can_trade, should_skip, adjust_sl
 from bot.exchanges.binance import place_signal_orders
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s - %(message)s")
@@ -84,6 +84,7 @@ async def main():
     if should_skip(signal):
         log.error("Low confidence — aborting")
         return
+    adjust_sl(signal, config.MIN_SL_DISTANCE_PCT)
     if not can_trade(db, MAX_OPEN):
         log.error("Circuit breaker — aborting")
         return

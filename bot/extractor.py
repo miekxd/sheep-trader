@@ -26,6 +26,7 @@ JSON schema:
   "sl": 0.022,
   "timeframe": "1W",
   "confidence": "high",
+  "sl_confirmed": true,
   "notes": "volume spike noted, weekly RSI oversold"
 }
 
@@ -40,11 +41,12 @@ Rules:
     * Default to "market" when in doubt — never set entry_price to a trendline value below the current candle for a long
 - tp1: the BOTTOM EDGE of the first (lower) drawn rectangle on the price axis
 - tp2: the BOTTOM EDGE of the second (upper) drawn rectangle, or null if none
-- sl: the LOWEST WICK/TAIL visible below the entry zone, not the candle body
+- sl: place at the nearest KEY STRUCTURAL LEVEL below entry for longs (above for shorts) — a drawn SL line, a previous swing low, or a clear horizontal support level explicitly marked on the chart. Do NOT use the current candle's low unless it coincides with a key structural level
+- sl_confirmed: true if the SL level is explicitly drawn or annotated on the chart (a line, label, or clear structural marker). false if SL is estimated or inferred from general chart structure without a clear annotation
 - confidence: high if entry/TP/SL all clearly visible, medium if some inferred, low if mostly guessed
 - Return only JSON, no extra text"""
 
-REQUIRED_FIELDS = {"asset", "direction", "entry_type", "entry_price", "tp1", "sl", "timeframe", "confidence"}
+REQUIRED_FIELDS = {"asset", "direction", "entry_type", "entry_price", "tp1", "sl", "timeframe", "confidence", "sl_confirmed"}
 
 _client: OpenAI | None = None
 
@@ -128,6 +130,7 @@ def extract_signal(
             sl=float(data["sl"]),
             timeframe=str(data["timeframe"]),
             confidence=str(data["confidence"]).lower(),
+            sl_confirmed=bool(data.get("sl_confirmed", False)),
             notes=str(data.get("notes", "")),
             raw_text=text,
             message_id=message_id,

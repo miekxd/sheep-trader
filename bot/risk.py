@@ -36,3 +36,19 @@ def should_skip(signal: Signal) -> bool:
         log.info("Skipping low-confidence signal for %s", signal.asset)
         return True
     return False
+
+
+def adjust_sl(signal: Signal, min_sl_pct: float = 5.0) -> None:
+    """If SL is unconfirmed and too tight, widen it to min_sl_pct from entry."""
+    if signal.sl_confirmed:
+        return
+    sl_dist = abs(signal.entry_price - signal.sl) / signal.entry_price * 100
+    if sl_dist >= min_sl_pct:
+        return
+    if signal.direction == "long":
+        new_sl = signal.entry_price * (1 - min_sl_pct / 100)
+    else:
+        new_sl = signal.entry_price * (1 + min_sl_pct / 100)
+    log.warning("SL widened for %s: %.6f → %.6f (was %.1f%%, min %.1f%%)",
+                signal.asset, signal.sl, new_sl, sl_dist, min_sl_pct)
+    signal.sl = new_sl
