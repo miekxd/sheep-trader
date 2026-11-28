@@ -34,7 +34,7 @@ This is a reviewer-assisted research service, **not a validated trading strategy
 
 ## Quick start
 
-Python 3.12+; the deployed environment is Python 3.14 on Apple Silicon. Use an existing compatible local model endpoint; no model is downloaded by the service.
+Python 3.9+ compatible; the release is tested with Python 3.9 and 3.14, and CI uses Python 3.12. Apple Silicon supervision can use the existing macOS interpreter with the pinned pure-Python dependencies. Use an existing compatible local model endpoint; no model is downloaded by the service.
 
 ```sh
 python3 -m venv .venv

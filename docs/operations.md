@@ -35,9 +35,9 @@ The first connection checkpoints the latest message on each feed without queuing
 
 ## Supervision on macOS
 
-Use a user LaunchAgent with these properties:
+Use a user LaunchAgent with these properties. `scripts/storage_supervisor.py` accepts `--config`, `--app-dir`, `--python`, and optional `--packages` (an internal dependency directory).
 
-- Python runtime: place the isolated runtime on private internal storage for supervised headless use; do not depend on external-volume interpreter startup metadata.
+- Python runtime: keep dependencies on private internal storage. The macOS service can use `/usr/bin/python3` plus an internal `--packages` directory containing only the pinned pure-Python runtime dependencies; this avoids external-volume virtualenv startup metadata. The release suite passes on the existing macOS Python 3.9 and Python 3.14.
 - Program: an internal-disk wrapper that waits for the configured data volume before executing the worker.
 - `RunAtLoad=true`, `KeepAlive=true`, `ThrottleInterval=60`, `ProcessType=Background`.
 - Private stdout/stderr logs; no personal source data or credentials in log messages.
