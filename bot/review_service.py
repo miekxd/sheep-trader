@@ -155,21 +155,24 @@ async def run(cfg,once=False):
     for sig in [signal.SIGINT,signal.SIGTERM]:loop.add_signal_handler(sig,stop.set)
     entities={};cycle=0;cycle_finished=False
     try:
-        await client.connect()
-        if not await client.is_user_authorized():raise RuntimeError('Existing Telegram authentication required')
+        health(cfg,'connecting',store)
+        await asyncio.wait_for(client.connect(),timeout=30)
+        if not await asyncio.wait_for(client.is_user_authorized(),timeout=15):raise RuntimeError('Existing Telegram authentication required')
         for channel in cfg['channels']:
-            entity=await client.get_entity(channel)
+            health(cfg,'resolving_sources',store,channels_connected=len(entities))
+            entity=await asyncio.wait_for(client.get_entity(channel),timeout=20)
             if getattr(entity,'megagroup',False) or not getattr(entity,'broadcast',False):raise ValueError('Only explicitly configured broadcast feeds are allowed')
             entities[channel]=entity
         while not stop.is_set():
             try:
-                check_volume(cfg);await collect(client,entities,store,cfg,cycle)
+                check_volume(cfg);await asyncio.wait_for(collect(client,entities,store,cfg,cycle),timeout=45)
                 if guard.ready() and await asyncio.to_thread(inference.health):
                     for _ in range(cfg['max_jobs_per_cycle']):
                         if not guard.ready():break
                         job=store.lease()
                         if not job:break
-                        try:await process_job(client,entities,store,cfg,inference,job)
+                        health(cfg,'processing',store,channels_connected=len(entities))
+                        try:await asyncio.wait_for(process_job(client,entities,store,cfg,inference,job),timeout=180)
                         except Exception as error:store.fail(job,type(error).__name__);log('job_deferred',error_type=type(error).__name__)
                     health(cfg,'running',store,channels_connected=len(entities),cycle=cycle)
                 else:health(cfg,'paused_inference',store,channels_connected=len(entities))

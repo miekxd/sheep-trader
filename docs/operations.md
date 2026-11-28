@@ -37,6 +37,7 @@ The first connection checkpoints the latest message on each feed without queuing
 
 Use a user LaunchAgent with these properties:
 
+- Python runtime: place the isolated runtime on private internal storage for supervised headless use; do not depend on external-volume interpreter startup metadata.
 - Program: an internal-disk wrapper that waits for the configured data volume before executing the worker.
 - `RunAtLoad=true`, `KeepAlive=true`, `ThrottleInterval=60`, `ProcessType=Background`.
 - Private stdout/stderr logs; no personal source data or credentials in log messages.
@@ -73,7 +74,7 @@ The fixed collection/inference schedule trades freshness for responsiveness: def
 
 ## Health and logs
 
-`--status` reads the private health JSON. Inspect `updated_at` as well as `status`; a stale health file does not prove a live process. Confirm the LaunchAgent PID independently. Expected states include `running`, `paused_inference`, `degraded`, `storage_unavailable`, and `stopped`. Health contains counts and error types, not feed identities or message text.
+`--status` reads the private health JSON. Inspect `updated_at` as well as `status`; a stale health file does not prove a live process. Confirm the LaunchAgent PID independently. Startup phases include `starting`, `connecting` and `resolving_sources`; connection/collection waits are bounded. Expected steady states include `running`, `processing`, `paused_inference`, `degraded`, `storage_unavailable`, and `stopped`. Health contains counts and error types, not feed identities or message text.
 
 Keep logs private. There are no automatic outbound notifications in this release. Use the raw/result artifacts locally for diagnosis, not public issue attachments. Application failures intentionally log exception types without credential-bearing URLs or source content.
 
