@@ -83,3 +83,11 @@ Keep logs private. There are no automatic outbound notifications in this release
 Stop only the review worker with `launchctl bootout`. Preserve state and the private config. Restore the previously recorded source revision/wrapper/plist if necessary, then run one bounded cycle before re-enabling supervision. No database or model cleanup is part of rollback.
 
 Keep source changes separate from config/secrets. Test updates with `python -m unittest discover -s tests -v`. Queued jobs carry a pipeline fingerprint, and existing artifacts remain versioned by job key. Pending jobs from a different source/model fingerprint are marked needs_reprocess rather than silently analyzed under the wrong version. Do not silently reuse old inference after changing model identity or prompt/schema; replay source revisions deliberately in a separate evaluation before promotion.
+
+## Background external-storage permission
+
+On macOS, a user-service process may be able to stat the data volume yet receive PermissionError when listing or reading it, even when the same command succeeds from an interactive terminal. A ModuleNotFoundError for a package on external storage can therefore be a permission symptom, not a missing dependency.
+
+Check Privacy & Security > Files & Folders for the interpreter/application responsible for the worker and allow Removable Volumes if available. Prefer the narrow permission over Full Disk Access. This release does not modify TCC or grant itself permissions. An operator must approve any broader access deliberately; do not disable FileVault or alter networking to work around this.
+
+Keep the worker stopped until a background file-access diagnostic and a fresh health/PID check pass. Foreground smoke tests alone do not establish supervised readiness.

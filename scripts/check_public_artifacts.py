@@ -30,6 +30,8 @@ def scan_files(root,paths):
         p=root/name
         if not p.is_file():continue
         private_name=p.name=='.env' or '.session' in p.name and not p.name.endswith('.py') or p.suffix in ['.db','.sqlite','.jsonl','.gguf','.pem','.key','.png','.jpg','.jpeg'] or p.name=='config.local.json'
+        if p.suffix=='.json' and name not in ['docs/models.json','docs/config.example.json']:private_name=True
+        if p.suffix=='.csv' and name!='docs/evaluation-summary.csv':private_name=True
         if private_name:failures.append((name,'private_data_or_binary_artifact'));continue
         try:text=p.read_text()
         except UnicodeError:failures.append((name,'unreviewed_binary'));continue
