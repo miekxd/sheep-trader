@@ -33,6 +33,7 @@ JSON schema:
 If no clear trading signal is present, return: {"is_signal": false}
 
 Rules:
+- When no chart image is supplied, use only explicitly stated text fields. Do not invent chart levels, prices, directions or certainty. Return is_signal=false if the required signal is not present.
 - Asset: read from chart title (e.g. PHA/TetherUS → PHAUSDT)
 - direction: long if arrow/annotation points up, short if down
 - entry_type and entry_price:
@@ -57,6 +58,8 @@ def _get_client() -> OpenAI:
         _client = OpenAI(
             base_url=config.MODEL_BASE_URL,
             api_key=config.MODEL_API_KEY,
+            timeout=30,
+            max_retries=0,
         )
     return _client
 
@@ -69,6 +72,8 @@ def extract_signal(
     reply_context: str = "",
 ) -> tuple[Signal | None, str]:
     """Returns (signal_or_None, summary_line) — summary_line is always set."""
+    if image_bytes and not config.MODEL_SUPPORTS_VISION:
+        return None, f"id={message_id}: image review required — configured model has no enabled vision support"
     context_block = ""
     if channel_context.strip():
         context_block = f"Recent channel history (for context only):\n{channel_context}\n\n"
@@ -91,6 +96,8 @@ def extract_signal(
     try:
         response = _get_client().chat.completions.create(
             model=config.MODEL_NAME,
+            temperature=0,
+            max_tokens=512,
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": user_content},

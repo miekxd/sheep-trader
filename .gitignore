@@ -1,25 +1,25 @@
-# Python
 __pycache__/
 *.py[cod]
-*.pyo
 *.egg-info/
+.venv/
+venv/
 dist/
 build/
-.eggs/
-venv/
-.venv/
-
-# Environment
 .env
-
-# Telegram session files
-*.session
-*.session-journal
-
-# Logs
+.env.*
+!.env.example
+*.session*
+*.db*
+*.sqlite*
 *.log
-
-# IDE
+runtime/
+private/
+datasets/
+experiments/
+artifacts/
+config.local.json
+*.pem
+*.key
+.DS_Store
 .vscode/
 .idea/
-*.swp

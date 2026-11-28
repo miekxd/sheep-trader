@@ -26,6 +26,8 @@ log = logging.getLogger(__name__)
 
 
 async def main() -> None:
+    from bot.execution_policy import require_order_execution
+    require_order_execution()
     db = init_db()
 
     client_kwargs = dict(key=config.BINANCE_API_KEY, secret=config.BINANCE_API_SECRET)
@@ -33,7 +35,7 @@ async def main() -> None:
         client_kwargs["base_url"] = config.BINANCE_TESTNET_URL
     binance = UMFutures(**client_kwargs)
 
-    tg = TelegramClient("telegram", config.TELEGRAM_API_ID, config.TELEGRAM_API_HASH)
+    tg = TelegramClient(config.TELEGRAM_SESSION, config.TELEGRAM_API_ID, config.TELEGRAM_API_HASH)
 
     @tg.on(events.NewMessage(chats=config.TELEGRAM_GROUPS))
     async def handle(event: events.NewMessage.Event) -> None:

@@ -32,6 +32,10 @@ MAX_OPEN = config.MAX_OPEN_SIGNALS
 
 
 async def main():
+    from bot.execution_policy import require_order_execution
+    require_order_execution()
+    if config.BINANCE_TESTNET:
+        raise RuntimeError("Legacy pipeline contains a hardcoded mainnet cancellation URL; disabled even for testnet. Use read-only shadow audit.")
     db = init_db()
 
     client_kwargs = dict(key=config.BINANCE_API_KEY, secret=config.BINANCE_API_SECRET)
@@ -42,7 +46,7 @@ async def main():
     group = config.TELEGRAM_GROUPS[0]
 
     log.info("Connecting to Telegram...")
-    async with TelegramClient("telegram", config.TELEGRAM_API_ID, config.TELEGRAM_API_HASH) as client:
+    async with TelegramClient(config.TELEGRAM_SESSION, config.TELEGRAM_API_ID, config.TELEGRAM_API_HASH) as client:
         await client.start(phone=config.TELEGRAM_PHONE)
         msg = await client.get_messages(group, ids=TARGET_MSG_ID)
         photo_bytes = await msg.download_media(bytes)

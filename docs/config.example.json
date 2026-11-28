@@ -1,0 +1,20 @@
+{
+  "state_dir": "/path/to/private-volume/sheep-trader/state",
+  "volume_root": "/path/to/private-volume",
+  "volume_uuid": "REPLACE_WITH_VOLUME_UUID",
+  "telegram_env_file": "/path/to/private/telegram.env",
+  "telegram_session": "/path/to/private/telegram",
+  "channels": [],
+  "model_base_url": "http://127.0.0.1:18435/v1",
+  "model_name": "gemma-4-26B_q4_0-it",
+  "model_key_file": "/path/to/private/model-api-key",
+  "model_sha256": "3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d",
+  "ocr_binary": "/path/to/private/bin/apple-ocr",
+  "health_file": "/path/to/private/health.json",
+  "poll_seconds": 60,
+  "max_new_per_channel": 10,
+  "max_jobs_per_cycle": 1,
+  "max_queue": 200,
+  "edit_lookback": 20,
+  "max_photo_bytes": 8388608
+}

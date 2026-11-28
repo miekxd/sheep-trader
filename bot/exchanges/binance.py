@@ -20,6 +20,7 @@ from supabase import Client
 
 from bot.db import save_order
 from bot.models import Order, Signal
+from bot.execution_policy import require_order_execution
 
 log = logging.getLogger(__name__)
 
@@ -85,6 +86,7 @@ def _get_position_qty(client: UMFutures, symbol: str, pos_side: str) -> float:
 
 def _market_close(client: UMFutures, symbol: str, close_side: str,
                   pos_side: str, qty: float) -> None:
+    require_order_execution()
     client.new_order(
         symbol=symbol,
         side=close_side,
@@ -195,6 +197,7 @@ def _resolve_entry_type(
 
 
 def _place_entry(client: UMFutures, signal: Signal, qty: float, side: str, pos_side: str) -> str:
+    require_order_execution()
     mark = _get_mark_price(client, signal.asset)
     order_type = _resolve_entry_type(signal, side, mark)
 
@@ -215,6 +218,7 @@ def _place_entry(client: UMFutures, signal: Signal, qty: float, side: str, pos_s
 
 def _place_tp(client: UMFutures, symbol: str, side: str, pos_side: str,
               tp_price: float, qty: float) -> str:
+    require_order_execution()
     resp = client.new_order(
         symbol=symbol,
         side=side,
@@ -229,6 +233,7 @@ def _place_tp(client: UMFutures, symbol: str, side: str, pos_side: str,
 
 async def restore_sl_monitors(client: UMFutures, db) -> None:
     """On startup, restart SL monitors for open positions and start lifecycle monitor."""
+    require_order_execution()
     from bot.db import get_open_positions
     asyncio.create_task(_order_lifecycle_monitor(client, db))
 
@@ -260,6 +265,7 @@ async def place_signal_orders(
     signal_id: int,
     db: Client,
 ) -> list[Order]:
+    require_order_execution()
     hedge = is_hedge_mode(client)
     side = "BUY" if signal.direction == "long" else "SELL"
     close_side = "SELL" if side == "BUY" else "BUY"

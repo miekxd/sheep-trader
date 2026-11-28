@@ -1,160 +1,71 @@
-# sheep-trader
+# Sheep Trader
 
-Watches Telegram channels for crypto chart images + Vietnamese text, extracts structured trading signals using a vision model, and automatically places perpetual futures orders on Binance USDT-M.
+Local-first Telegram research pipeline for chart posts, OCR, structured events, and human review.
 
-## How it works
+**Production mode is read-only.** The service saves evidence, runs bounded local inference, and produces review records. It does not post messages, infer account fills, or place/amend/cancel orders. Legacy execution entry points remain blocked by default.
 
-1. **Listen** — Telethon user client monitors one or more Telegram channels
-2. **Extract** — each message (image + caption) is sent to a vision model that returns structured JSON: asset, direction, entry, TP1/TP2, SL, confidence
-3. **Filter** — low-confidence signals and a circuit-breaker (max open orders) prevent over-trading
-4. **Size** — `qty = (balance × risk%) / |entry − SL|`
-5. **Place** — entry LIMIT order + TP1 and TP2 LIMIT orders (50/50 qty split when both TPs exist)
-6. **SL** — client-side background task polls mark price every 30 s and fires a MARKET close when SL is breached
+## Architecture
 
-A rolling context window (last 30 message summaries per channel) is stored in the database and injected into each vision model call, improving accuracy on reply messages and multi-part calls.
+![Models and engines in the read-only pipeline](docs/architecture.svg)
 
----
+| Component | Selected model / engine | Production behavior |
+|---|---|---|
+| Telegram intake | Telethon, Python | Explicit private broadcast allowlist; new messages plus bounded edit checks |
+| OCR | Apple Vision `VNRecognizeTextRequest`, accurate mode | Local photo text and bounding boxes; all image-derived output requires human review |
+| Event detection | Gemma 4 26B-A4B IT, Q4_0 | Keeps plans and management events even when prices are absent |
+| Fact extraction | The same Gemma model, separate prompt/schema | Second call only for relevant events; source-line grounding |
+| Validation | Python | Exact evidence, numeric/status checks, literal stop labels, semantic review flags |
+| Replay / plan links | Python, SQLite | Explicit anchors and revision/time checks; no assumed fills |
+| Chart vision | Matching Gemma projector | Tested research component, **not enabled in the production text/OCR service** |
+
+The two LLM roles share one local model service; they are not two loaded 26B models. See [pinned components](docs/models.json), [evaluation](docs/evaluation.md), and [operations](docs/operations.md).
+
+## What is shipped
+
+- Durable SQLite job queue, immutable source revisions, bounded retries, crash recovery and duplicate handling.
+- First-start checkpoints: no automatic historical inference/backfill.
+- Storage-identity checks, memory/swap admission checks, bounded photo sizes and a single serialized worker.
+- Local-only inference: no paid/cloud fallback and no agent tool execution.
+- Private JSON results with raw stages, evidence, corrections and explicit review requirements.
+- Offline replay and a reusable one-post analysis command.
+- A macOS user-service deployment template and local health/status output.
+
+This is a reviewer-assisted research service, **not a validated trading strategy**. Missing image-only facts, ambiguous asset identity, discrete price levels, and position references can remain unresolved. The web diagram is documentation, not an annotation dashboard. Label Studio or another annotation frontend is not installed by this release.
 
 ## Quick start
 
-```bash
-git clone https://github.com/yourname/sheep-trader
-cd sheep-trader
-python -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-# edit .env with your credentials
-python main.py
+Python 3.12+; the deployed environment is Python 3.14 on Apple Silicon. Use an existing compatible local model endpoint; no model is downloaded by the service.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-production.txt
+.venv/bin/python -m unittest discover -s tests -v
 ```
 
-On first run, Telethon will prompt you to log in via your phone number and a one-time code. A `telegram.session` file is created so subsequent runs don't require re-authentication.
+Configure private credentials and channels outside the checkout, then follow [operations](docs/operations.md). Start with one bounded cycle:
 
----
-
-## Configuration
-
-Copy `.env.example` to `.env` and fill in the values below.
-
-### Required
-
-| Variable | Description |
-|---|---|
-| `TELEGRAM_API_ID` | From [my.telegram.org](https://my.telegram.org) |
-| `TELEGRAM_API_HASH` | From [my.telegram.org](https://my.telegram.org) |
-| `TELEGRAM_PHONE` | Your phone number e.g. `+84...` |
-| `TELEGRAM_GROUP_USERNAME` | Comma-separated channel IDs e.g. `-1001929595298,-1001844959695` |
-| `BINANCE_API_KEY` | Binance futures API key |
-| `BINANCE_API_SECRET` | Binance futures API secret |
-| `MODEL_BASE_URL` | OpenAI-compatible endpoint (see [Vision model](#vision-model)) |
-| `MODEL_API_KEY` | API key for the model provider |
-
-### Optional
-
-| Variable | Default | Description |
-|---|---|---|
-| `BINANCE_TESTNET` | `false` | Set to `true` to use Binance testnet |
-| `MODEL_NAME` | `kimi-k2.5` | Model name passed to the provider |
-| `RISK_PER_TRADE_PCT` | `1.0` | Risk per trade as % of account balance |
-| `MAX_OPEN_SIGNALS` | `3` | Circuit breaker — stops trading above this many open orders |
-| `SUPABASE_URL` | — | Supabase project URL (omit to use local SQLite) |
-| `SUPABASE_KEY` | — | Supabase service role key |
-
----
-
-## Database
-
-The bot works with **SQLite (local, zero setup)** or **Supabase (cloud)**. It auto-detects which to use based on whether `SUPABASE_URL` and `SUPABASE_KEY` are set.
-
-### SQLite (default)
-
-Nothing to do. A `bot.db` file is created automatically on first run.
-
-### Supabase
-
-1. Create a project at [supabase.com](https://supabase.com)
-2. Go to **SQL Editor** and run the DDL below
-3. Add `SUPABASE_URL` and `SUPABASE_KEY` (service role key) to your `.env`
-
-```sql
-CREATE TABLE signals (
-  id BIGSERIAL PRIMARY KEY,
-  message_id BIGINT UNIQUE NOT NULL,
-  asset TEXT,
-  direction TEXT,
-  entry_type TEXT,
-  entry_price FLOAT,
-  tp1 FLOAT,
-  tp2 FLOAT,
-  sl FLOAT,
-  timeframe TEXT,
-  confidence TEXT,
-  notes TEXT,
-  raw_text TEXT,
-  timestamp TIMESTAMPTZ
-);
-
-CREATE TABLE orders (
-  id BIGSERIAL PRIMARY KEY,
-  signal_id BIGINT REFERENCES signals(id),
-  bybit_order_id TEXT,
-  symbol TEXT,
-  side TEXT,
-  qty FLOAT,
-  entry_price FLOAT,
-  tp_price FLOAT,
-  sl_price FLOAT,
-  status TEXT DEFAULT 'open',
-  created_at TIMESTAMPTZ
-);
-
-CREATE TABLE channel_context (
-  channel_id BIGINT PRIMARY KEY,
-  lines TEXT DEFAULT '',
-  updated_at TIMESTAMPTZ DEFAULT now()
-);
+```sh
+.venv/bin/python -m scripts.run_review_service --config /private/path/config.json --once
+.venv/bin/python -m scripts.run_review_service --config /private/path/config.json --status
 ```
 
----
+A pre-authenticated Telegram user session is required. The service never requests or logs a login code. Do not start legacy `main.py` or `scripts.test_pipeline` for production review; those are execution-oriented code paths and are guarded.
 
-## Vision model
+## Review and replay
 
-Any provider with an OpenAI-compatible chat completions endpoint works. Set `MODEL_BASE_URL` and `MODEL_API_KEY` accordingly.
+Every result is unapproved. A valid JSON schema, OCR confidence or grounded source line is not proof of correct semantics or an executable order. Keep model predictions separate from human labels.
 
-| Provider | `MODEL_BASE_URL` | Example model |
-|---|---|---|
-| [OpenCode](https://opencode.ai) | `https://opencode.ai/zen/go/v1` | `kimi-k2.5` |
-| [OpenRouter](https://openrouter.ai) | `https://openrouter.ai/api/v1` | `google/gemini-2.5-pro` |
-| [Together](https://together.ai) | `https://api.together.xyz/v1` | `meta-llama/Llama-Vision-Free` |
-
-The model must support vision (image input). `kimi-k2.5` is the default and has been tested against TradingView chart screenshots.
-
----
-
-## Scripts
-
-### Seed channel context
-
-Populate the rolling context window from the last 20 messages in each channel before starting the bot for the first time. This improves signal extraction accuracy from the very first message.
-
-```bash
-python -m scripts.init_context
+```sh
+.venv/bin/python -m scripts.analyze_events --dataset /private/path/dataset \
+  --channel-id PRIVATE_CHANNEL_ID --message MESSAGE_ID --output /private/path/new-result.json
+.venv/bin/python -m scripts.replay_events --input /private/path/replay-input.jsonl \
+  --output-dir /private/path/new-replay-directory
 ```
 
-### Test the pipeline
+The replay command is offline and refuses an existing output directory. It links observed source plans, not actual account positions. Production result records and replay inputs use different schemas; conversion must preserve source identities and revisions rather than treating model repetitions as source edits.
 
-Run the full signal → risk → order flow against a specific Telegram message ID:
+## Privacy
 
-```bash
-python -m scripts.test_pipeline 8373
-```
+Keep tokens, phone numbers, Telegram IDs, session files, raw posts, screenshots, runtime databases, logs and model outputs out of Git. The service writes these only to operator-configured private locations. Its health output contains counts and error types, not message text or channel identities. See [privacy and security](docs/security.md).
 
-This fetches the message, extracts the signal, checks risk limits, and places real orders (use `BINANCE_TESTNET=true` to test safely). It cleans up any existing DB entry for that message ID first, so it's safe to re-run.
-
----
-
-## Binance notes
-
-- **One-way and hedge mode** are both supported — the bot detects your account's position mode automatically
-- **Stop-loss** is implemented client-side (background asyncio task polling mark price every 30 s) because Binance blocks server-side conditional order types (`STOP`, `STOP_MARKET`) on certain account types with error `-4120`
-- **Take-profit** orders are plain `LIMIT` orders placed immediately after the entry — no `reduceOnly` flag required
+No public HTTP listener, trading integration, automatic Telegram replies, or Hermes model-default changes are required by this service.
